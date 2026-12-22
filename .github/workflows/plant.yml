@@ -1,0 +1,50 @@
+name: Plant
+
+on:
+  issues:
+    types: [opened]
+  schedule:
+    - cron: '17 */8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: plant
+
+jobs:
+  care:
+    if: github.event_name != 'issues' || startsWith(github.event.issue.title, 'Water the plant')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      # Reads every open request, so visitors who arrive at the same moment are not lost.
+      - name: Let time pass and bring the water
+        run: |
+          mkdir "$RUNNER_TEMP/replies"
+          python3 plant/plant.py tick
+          gh issue list --state open --limit 50 --json number,title,author \
+            --jq '.[] | select(.title | startswith("Water the plant")) | "\(.number) \(.author.login)"' |
+          while read -r number visitor; do
+            python3 plant/plant.py water "$visitor" > "$RUNNER_TEMP/replies/$number" || rm "$RUNNER_TEMP/replies/$number"
+          done
+      - name: Save the plant
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add plant
+          git diff --cached --quiet || git commit -m 'The plant had a day'
+          git pull --rebase && git push
+      - name: Thank the visitors
+        run: |
+          for reply in "$RUNNER_TEMP"/replies/*; do
+            [ -e "$reply" ] || continue
+            gh issue close "$(basename "$reply")" --comment "$(cat "$reply")"
+          done
